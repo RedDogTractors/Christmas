@@ -1,7 +1,7 @@
 'use client';
 
 import { useFormState } from 'react-dom';
-import { login, register, resetPin, changePin } from '@/app/actions';
+import { login, register, resetPin, changePin, setOrchestrator } from '@/app/actions';
 import SubmitButton from './SubmitButton';
 
 function Message({ state }) {
@@ -65,6 +65,22 @@ export function ChangePinForm() {
       <label>Type the new PIN again<input name="pin2" type="password" autoComplete="new-password" {...pinProps} /></label>
       <Message state={state} />
       <SubmitButton pendingText="Changing…">Change PIN</SubmitButton>
+    </form>
+  );
+}
+
+export function OrchestratorForm() {
+  const [state, action] = useFormState(setOrchestrator, null);
+  return (
+    <form action={action} className="stack">
+      <label>Admin code<input name="admin" type="password" autoComplete="off" required /></label>
+      <label>Name of the person<input name="name" required /></label>
+      <fieldset className="radios">
+        <label><input type="radio" name="role" value="grant" defaultChecked /> Make a gift orchestrator</label>
+        <label><input type="radio" name="role" value="remove" /> Remove the role</label>
+      </fieldset>
+      <Message state={state} />
+      <SubmitButton pendingText="Saving…">Save</SubmitButton>
     </form>
   );
 }

@@ -38,6 +38,24 @@ Tables are created automatically on the first visit.
   checkboxes and a running total. If someone removes an item you already claimed, it
   stays here with a note.
 - **Forgot PIN**: go to `/reset` and use the admin code.
+
+## Gift orchestrators
+
+An orchestrator manages budgets, including for people who don't use the app, such as grandparents.
+
+- **Granting the role**: go to `/reset` (Organizer tools), enter the admin code and the person's
+  name, and choose "Make a gift orchestrator." They'll see a **Budgets** tab the next time a page loads.
+- **Outside givers**: on Budgets, add each outside giver (e.g. "Grandma & Grandpa Russell").
+- **Budgets**: each orchestrator has a "Your household" budget per family member, and each outside
+  giver has its own budget per family member. Type an amount and click Set; clear it to remove.
+- **Claiming for someone**: on a person's list, orchestrators see a "Claim for" menu (Me or any
+  outside giver) and an optional "Price paid." Everyone except the recipient sees
+  "Claimed for Grandma & Grandpa Russell," so nobody doubles up.
+- **Off-list gifts**: add gifts a giver chose themselves from the Budgets page.
+- **Bought / Repaid**: mark gifts bought, and mark outside-giver gifts repaid when you're reimbursed.
+- **Spreadsheet**: "Download spreadsheet" gives an Excel file with a Budgets summary and a Gifts detail sheet.
+- **Privacy**: gifts *for* an orchestrator never appear on their Budgets page, shopping list, or spreadsheet.
+  If two orchestrators plan gifts for each other, each sees only their own side.
 - Five wrong PINs locks that name for 15 minutes.
 
 ## Starting fresh next year
@@ -45,11 +63,12 @@ Tables are created automatically on the first visit.
 In the Neon console (Vercel → Storage → your database → Open in Neon → SQL Editor):
 
 ```sql
-TRUNCATE claims, group_gifts, group_members;
+TRUNCATE claims, group_gifts, group_members, allocations;
 UPDATE items SET removed_at = now() WHERE removed_at IS NULL;
 ```
 
-That clears all claims and empties everyone's lists while keeping accounts and PINs.
+That clears all claims and empties everyone's lists while keeping accounts, PINs, outside givers, and budgets.
+To also clear budgets, add `TRUNCATE budgets;`.
 
 ## Local development
 

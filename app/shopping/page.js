@@ -1,29 +1,36 @@
 import Link from 'next/link';
 import { requireUser } from '@/lib/auth';
-import { getShoppingList } from '@/lib/queries';
+import { getShoppingList, getMyArrangements } from '@/lib/queries';
 import { money, num } from '@/lib/format';
-import { toggleClaimPurchased, toggleGroupPurchased } from '@/app/actions';
+import { toggleClaimPurchased, toggleGroupPurchased, toggleAllocation } from '@/app/actions';
 import Header from '@/components/Header';
 import SubmitButton from '@/components/SubmitButton';
 
 export default async function ShoppingPage() {
   const me = await requireUser();
-  const { claims, groups } = await getShoppingList(me.id);
+  const [{ claims, groups }, arranged] = await Promise.all([
+    getShoppingList(me.id),
+    me.is_orchestrator ? getMyArrangements(me.id) : Promise.resolve([]),
+  ]);
+  const lineAmount = (amount, price, qty) => num(amount) ?? (num(price) !== null ? num(price) * qty : null);
 
   // Group everything by recipient.
   const byOwner = new Map();
   const bucket = (id, name) => {
-    if (!byOwner.has(id)) byOwner.set(id, { id, name, claims: [], groups: [] });
+    if (!byOwner.has(id)) byOwner.set(id, { id, name, claims: [], groups: [], arranged: [] });
     return byOwner.get(id);
   };
   claims.forEach((c) => bucket(c.owner_id, c.owner_name).claims.push(c));
   groups.forEach((g) => bucket(g.owner_id, g.owner_name).groups.push(g));
+  arranged.forEach((a) => bucket(a.owner_id, a.owner_name).arranged.push(a));
 
   const spend =
-    claims.reduce((s, c) => s + (num(c.price) || 0) * c.quantity, 0) +
-    groups.reduce((s, g) => s + (num(g.amount) || 0), 0);
-  const total = claims.length + groups.length;
-  const done = claims.filter((c) => c.purchased).length + groups.filter((g) => g.purchased).length;
+    claims.reduce((s, c) => s + (lineAmount(c.amount, c.price, c.quantity) || 0), 0) +
+    groups.reduce((s, g) => s + (num(g.amount) || 0), 0) +
+    arranged.reduce((s, a) => s + (lineAmount(a.amount, a.price, a.quantity) || 0), 0);
+  const total = claims.length + groups.length + arranged.length;
+  const done = claims.filter((c) => c.purchased).length + groups.filter((g) => g.purchased).length
+    + arranged.filter((a) => a.purchased).length;
 
   return (
     <>
@@ -37,7 +44,7 @@ export default async function ShoppingPage() {
         ) : (
           <>
             <p className="lede">
-              {done} of {total} bought{spend > 0 ? `. About ${money(spend)} in all, based on listed prices and your group shares.` : '.'}
+              {done} of {total} bought{spend > 0 ? `. About ${money(spend)} in all, based on prices and group shares.` : '.'}
             </p>
             {[...byOwner.values()].map((o) => (
               <section key={o.id} className="recipient">
@@ -50,7 +57,7 @@ export default async function ShoppingPage() {
                           {c.url ? <a href={c.url} target="_blank" rel="noopener noreferrer">{c.name}</a> : c.name}
                         </span>
                         <span className="item-meta">
-                          {num(c.price) !== null ? `${c.quantity > 1 ? `${c.quantity} × ` : ''}${money(c.price)}` : c.quantity > 1 ? `${c.quantity} of them` : ''}
+                          {lineAmount(c.amount, c.price, c.quantity) !== null ? `${c.quantity > 1 ? `${c.quantity} for ` : ''}${money(lineAmount(c.amount, c.price, c.quantity))}` : c.quantity > 1 ? `${c.quantity} of them` : ''}
                           {c.removed_at && <em className="warn"> {o.name} took this off their list</em>}
                         </span>
                       </div>
@@ -88,6 +95,31 @@ export default async function ShoppingPage() {
                       )}
                     </li>
                   ))}
+                  {o.arranged.map((a) => {
+                    const amt = lineAmount(a.amount, a.price, a.quantity);
+                    return (
+                      <li key={`a${a.id}`} className={a.purchased ? 'done' : ''}>
+                        <div>
+                          <span className="item-name">
+                            {a.url ? <a href={a.url} target="_blank" rel="noopener noreferrer">{a.name}</a> : a.name}
+                          </span>
+                          <span className="item-meta">
+                            From {a.giver_user_id === me.id ? 'your household (off the list)' : a.giver_name}
+                            {a.quantity > 1 && `, ${a.quantity}`}
+                            {amt !== null && `, ${money(amt)}`}
+                            {a.removed_at && <em className="warn"> {o.name} took this off their list</em>}
+                          </span>
+                        </div>
+                        <form action={toggleAllocation}>
+                          <input type="hidden" name="id" value={a.id} />
+                          <input type="hidden" name="field" value="purchased" />
+                          <SubmitButton className={`check${a.purchased ? ' on' : ''}`} pendingText="…" aria-pressed={a.purchased}>
+                            {a.purchased ? 'Bought' : 'Mark bought'}
+                          </SubmitButton>
+                        </form>
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             ))}

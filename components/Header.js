@@ -7,6 +7,7 @@ export default function Header({ user, current }) {
     ['/me', 'My list', 'me'],
     ['/shopping', 'My shopping', 'shopping'],
   ];
+  if (user?.is_orchestrator) links.push(['/plan', 'Budgets', 'plan']);
   return (
     <header className="site-header">
       <Link href={user ? '/family' : '/'} className="wordmark">Wishbook</Link>

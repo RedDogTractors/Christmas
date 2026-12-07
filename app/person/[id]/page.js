@@ -2,9 +2,9 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
-import { getListForGiver } from '@/lib/queries';
+import { getListForGiver, getOffListFor, getOutsideGivers } from '@/lib/queries';
 import { money, num } from '@/lib/format';
-import { setClaim, startGroup, joinGroup, leaveGroup } from '@/app/actions';
+import { setClaim, startGroup, joinGroup, leaveGroup, claimFor, releaseAllocation } from '@/app/actions';
 import Header from '@/components/Header';
 import SubmitButton from '@/components/SubmitButton';
 
@@ -17,7 +17,11 @@ export default async function PersonPage({ params }) {
 
   const owner = (await sql`SELECT id, name FROM users WHERE id = ${ownerId}`)[0];
   if (!owner) notFound();
-  const items = await getListForGiver(ownerId, me.id);
+  const [items, offList, givers] = await Promise.all([
+    getListForGiver(ownerId, me.id),
+    getOffListFor(ownerId, me.id),
+    me.is_orchestrator ? getOutsideGivers() : Promise.resolve([]),
+  ]);
 
   return (
     <>
@@ -31,15 +35,36 @@ export default async function PersonPage({ params }) {
           <div className="empty"><p>{owner.name} hasn’t added anything yet. Check back closer to Christmas.</p></div>
         ) : (
           <ul className="tags">
-            {items.map((item) => <GiftTag key={item.id} item={item} meId={me.id} />)}
+            {items.map((item) => <GiftTag key={item.id} item={item} meId={me.id} orchestrator={me.is_orchestrator} givers={givers} />)}
           </ul>
+        )}
+
+        {offList.length > 0 && (
+          <section className="offlist">
+            <h2>Also planned for {owner.name}</h2>
+            <p className="hint">Gifts that aren’t on the list, so nobody doubles up.</p>
+            <ul className="who">
+              {offList.map((a) => (
+                <li key={a.id}>
+                  {a.url ? <a href={a.url} target="_blank" rel="noopener noreferrer">{a.description}</a> : a.description}
+                  {a.quantity > 1 && ` (${a.quantity})`}, from {a.giver_name}
+                  {me.is_orchestrator && (
+                    <form action={releaseAllocation} className="inline-release">
+                      <input type="hidden" name="id" value={a.id} />
+                      <SubmitButton className="link-btn small" pendingText="…">Remove</SubmitButton>
+                    </form>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
       </main>
     </>
   );
 }
 
-function GiftTag({ item, meId }) {
+function GiftTag({ item, meId, orchestrator, givers }) {
   const covered = item.remaining === 0;
   const myQty = item.myClaim?.quantity || 0;
   const maxForMe = item.remaining + myQty;
@@ -61,12 +86,25 @@ function GiftTag({ item, meId }) {
         </p>
         {item.notes && <p className="tag-notes">{item.notes}</p>}
 
-        {(item.claims.length > 0 || item.groups.length > 0) && (
+        {(item.claims.length > 0 || item.groups.length > 0 || item.allocs.length > 0) && (
           <ul className="who">
             {item.claims.map((c) => (
               <li key={`c${c.user_id}`}>
                 {c.user_id === meId ? 'You’re' : `${c.name} is`} getting {c.quantity === 1 && item.quantity === 1 ? 'this' : c.quantity}
                 {c.purchased && <span className="bought">bought</span>}
+              </li>
+            ))}
+            {item.allocs.map((a) => (
+              <li key={`a${a.id}`}>
+                Claimed for {a.giver_name}{item.quantity > 1 ? ` (${a.quantity})` : ''}
+                {a.created_by_name && <span className="via"> · arranged by {a.created_by_name}</span>}
+                {a.purchased && <span className="bought">bought</span>}
+                {orchestrator && (
+                  <form action={releaseAllocation} className="inline-release">
+                    <input type="hidden" name="id" value={a.id} />
+                    <SubmitButton className="link-btn small" pendingText="…">Release</SubmitButton>
+                  </form>
+                )}
               </li>
             ))}
             {item.groups.map((g) => (
@@ -102,20 +140,10 @@ function GiftTag({ item, meId }) {
                 <SubmitButton className="btn ghost" pendingText="Releasing…">Release my claim</SubmitButton>
               </form>
             </div>
-          ) : item.remaining > 0 ? (
-            <form action={setClaim} className="inline-form">
-              <input type="hidden" name="itemId" value={item.id} />
-              {item.remaining > 1 ? (
-                <label className="qty">
-                  How many
-                  <input name="quantity" type="number" min={1} max={item.remaining} defaultValue={1} />
-                </label>
-              ) : (
-                <input type="hidden" name="quantity" value="1" />
-              )}
-              <SubmitButton pendingText="Claiming…">I’ll get this</SubmitButton>
-            </form>
           ) : null}
+          {item.remaining > 0 && (!item.myClaim || (orchestrator && givers.length > 0)) && (
+            <ClaimForm item={item} orchestrator={orchestrator} givers={givers} includeMe={!item.myClaim} />
+          )}
 
           {item.groups.map((g) => (
             <form key={g.id} action={joinGroup} className="inline-form">
@@ -148,5 +176,40 @@ function GiftTag({ item, meId }) {
         </div>
       </div>
     </li>
+  );
+}
+
+function ClaimForm({ item, orchestrator, givers, includeMe }) {
+  const showFor = orchestrator && givers.length > 0;
+  return (
+    <form action={claimFor} className="inline-form">
+      <input type="hidden" name="itemId" value={item.id} />
+      {showFor ? (
+        <label className="qty">
+          Claim for
+          <select name="for" defaultValue={includeMe ? 'me' : String(givers[0].id)}>
+            {includeMe && <option value="me">Me</option>}
+            {givers.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </select>
+        </label>
+      ) : (
+        <input type="hidden" name="for" value="me" />
+      )}
+      {item.remaining > 1 ? (
+        <label className="qty">
+          How many
+          <input name="quantity" type="number" min={1} max={item.remaining} defaultValue={1} />
+        </label>
+      ) : (
+        <input type="hidden" name="quantity" value="1" />
+      )}
+      {orchestrator && (
+        <label className="qty">
+          Price paid
+          <input name="amount" inputMode="decimal" placeholder={item.price !== null ? 'List price' : '$ (optional)'} className="short" />
+        </label>
+      )}
+      <SubmitButton pendingText="Claiming…">{showFor ? 'Claim' : 'I’ll get this'}</SubmitButton>
+    </form>
   );
 }
