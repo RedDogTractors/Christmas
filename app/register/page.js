@@ -10,12 +10,12 @@ export default async function RegisterPage() {
     <>
       <Header />
       <main className="page narrow">
-        <h1>Join the family list</h1>
-        <p className="lede">You’ll need the family code. You only enter it once.</p>
+        <h1>Join your family</h1>
+        <p className="lede">You’ll need your family’s code. You only enter it once.</p>
         <section className="panel">
           <RegisterForm />
         </section>
-        <p className="aside">Already signed up? <Link href="/">Sign in</Link></p>
+        <p className="aside">Already signed up? <Link href="/">Sign in</Link><br />Starting fresh? <Link href="/start">Start a new family</Link></p>
       </main>
     </>
   );

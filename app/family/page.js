@@ -2,10 +2,11 @@ import Link from 'next/link';
 import { requireUser } from '@/lib/auth';
 import { getFamilyOverview } from '@/lib/queries';
 import Header from '@/components/Header';
+import InstallPrompt from '@/components/InstallPrompt';
 
 export default async function FamilyPage() {
   const me = await requireUser();
-  const people = await getFamilyOverview(me.id);
+  const people = await getFamilyOverview(me.id, me.family_id);
 
   return (
     <>
@@ -13,10 +14,11 @@ export default async function FamilyPage() {
       <main className="page">
         <h1>Hi, {me.name}</h1>
         <p className="lede">Pick someone to see their list. Claimed gifts are hidden from the person they’re for.</p>
+        <InstallPrompt />
 
         {people.length === 0 ? (
           <div className="empty">
-            <p>No one else has joined yet. Send the family the site link and the family code.</p>
+            <p>No one else has joined yet. Send your family the site link and your family code.</p>
           </div>
         ) : (
           <ul className="people">

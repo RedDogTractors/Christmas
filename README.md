@@ -20,7 +20,10 @@ under a fake name. Every account appears on the Family page, so a stranger would
 3. In the project, open **Storage → Create Database → Neon** (Postgres), choose the free plan,
    and connect it to the project. This sets `DATABASE_URL` for you.
 4. In **Settings → Environment Variables**, add:
-   - `FAMILY_CODE`: what relatives type once to create an account, e.g. `snowfall-2026`
+   - `FAMILY_CODE`: the first family's code, e.g. `snowfall-2026` (used once to set up that family;
+     after that, family admins change codes on the Manage tab)
+   - `NEW_FAMILY_CODE` (optional): an invitation code that lets other families start their own
+     private family at `/start`. Leave it out to keep the site to existing families.
    - `ADMIN_CODE`: your private code for resetting forgotten PINs at `/reset`
    - `SESSION_SECRET`: a long random string (`openssl rand -base64 32`)
 5. Redeploy (Deployments → ⋯ → Redeploy) so the variables take effect.
@@ -38,6 +41,23 @@ Tables are created automatically on the first visit.
   checkboxes and a running total. If someone removes an item you already claimed, it
   stays here with a note.
 - **Forgot PIN**: go to `/reset` and use the admin code.
+
+## Multiple families
+
+One site can host many families. Each family has its own code, and families never see each
+other's names, lists, claims, or budgets. Names only need to be unique within a family; if two
+families use the same name, sign-in asks for the family code.
+
+- **Family admins** get a **Manage** tab: family name and code, orchestrator/admin roles, and PIN resets.
+  The person who starts a family is its admin. On existing sites, current orchestrators became admins
+  (or, if there were none, the first person who signed up).
+- **Site organizer tools** at `/reset` (admin code) can reset any PIN or change any role.
+
+## Home screen and help
+
+People can add Wishbook to their home screen (Help tab explains how). The **Help** tab is an FAQ
+covering everything, including gift orchestrators. A footer on every page carries the privacy
+statement and the note about store links.
 
 ## Gift orchestrators
 

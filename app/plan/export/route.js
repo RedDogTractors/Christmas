@@ -15,7 +15,7 @@ function label(g) {
 export async function GET() {
   const me = await getCurrentUser();
   if (!me || !me.is_orchestrator) return new Response('Not allowed', { status: 403 });
-  const { givers } = await getPlan(me.id);
+  const { givers } = await getPlan(me.id, me.family_id);
 
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Wishbook';

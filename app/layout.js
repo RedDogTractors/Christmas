@@ -1,8 +1,15 @@
 import './globals.css';
+import Footer from '@/components/Footer';
+import RegisterSW from '@/components/RegisterSW';
 
 export const metadata = {
   title: 'Wishbook',
   description: 'Our family’s Christmas lists',
+  appleWebApp: { capable: true, title: 'Wishbook', statusBarStyle: 'default' },
+  icons: {
+    icon: '/icons/favicon-48.png',
+    apple: '/icons/apple-touch-icon.png',
+  },
 };
 
 export const viewport = {
@@ -25,9 +32,12 @@ export default function RootLayout({ children }) {
           rel="stylesheet"
           href="https://fonts.googleapis.com/css2?family=Young+Serif&family=Figtree:wght@400;500;600;700&display=swap"
         />
-        <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎁</text></svg>" />
       </head>
-      <body>{children}</body>
+      <body>
+        {children}
+        <Footer />
+        <RegisterSW />
+      </body>
     </html>
   );
 }

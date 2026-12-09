@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { sql, ensureSchema } from '@/lib/db';
 import { createSession, destroySession } from '@/lib/session';
-import { requireUser, requireOrchestrator, ensureSelfGiver } from '@/lib/auth';
+import { requireUser, requireOrchestrator, requireFamilyAdmin, ensureSelfGiver } from '@/lib/auth';
 import {
   cleanName, nameKey, validPin, codesMatch, parseMoney, parseUrl, parseIntIn,
 } from '@/lib/validate';
@@ -19,40 +19,90 @@ function refresh() {
 
 // ---------- Accounts ----------
 
-export async function register(_prev, formData) {
-  await ensureSchema();
-  if (!process.env.FAMILY_CODE) return { error: 'The family code hasn’t been set up yet. Ask whoever runs the site.' };
-  if (!codesMatch(formData.get('code'), process.env.FAMILY_CODE)) return { error: 'That family code isn’t right.' };
+async function familyByCode(raw) {
+  const code = String(raw || '').trim();
+  if (!code) return null;
+  const rows = await sql`SELECT id, name FROM families WHERE code IS NOT NULL AND lower(code) = lower(${code})`;
+  return rows[0] || null;
+}
 
+function checkNewAccount(formData) {
   const name = cleanName(formData.get('name'));
   const pin = String(formData.get('pin') || '');
   if (name.length < 1 || name.length > 40) return { error: 'Enter a name up to 40 characters.' };
   if (!validPin(pin)) return { error: 'Your PIN should be 4 to 8 digits.' };
   if (pin !== String(formData.get('pin2') || '')) return { error: 'The two PINs don’t match.' };
+  return { name, pin };
+}
 
-  const hash = await bcrypt.hash(pin, 10);
+export async function register(_prev, formData) {
+  await ensureSchema();
+  const family = await familyByCode(formData.get('code'));
+  if (!family) return { error: 'That family code isn’t right. Check with whoever invited you.' };
+  const v = checkNewAccount(formData);
+  if (v.error) return v;
+
+  const hash = await bcrypt.hash(v.pin, 10);
+  // The first person in a family looks after it.
   const rows = await sql`
-    INSERT INTO users (name, name_key, pin_hash) VALUES (${name}, ${nameKey(name)}, ${hash})
-    ON CONFLICT (name_key) DO NOTHING
+    INSERT INTO users (name, name_key, pin_hash, family_id, is_family_admin, is_orchestrator)
+    SELECT ${v.name}, ${nameKey(v.name)}, ${hash}, ${family.id}, x.first, x.first
+    FROM (SELECT NOT EXISTS (SELECT 1 FROM users WHERE family_id = ${family.id}) AS first) x
+    ON CONFLICT (family_id, name_key) DO NOTHING
     RETURNING id`;
   if (rows.length === 0) {
-    return { error: `Someone already signed up as “${name}”. Sign in instead, or add a last initial.` };
+    return { error: `Someone in this family already signed up as “${v.name}”. Sign in instead, or add a last initial.` };
   }
   createSession(rows[0].id);
   redirect('/me');
 }
 
+export async function createFamily(_prev, formData) {
+  await ensureSchema();
+  const gate = process.env.NEW_FAMILY_CODE;
+  if (!gate) return { error: 'New families can’t be started on this site right now.' };
+  if (!codesMatch(formData.get('invite'), gate)) return { error: 'That invitation code isn’t right.' };
+
+  const familyName = cleanName(formData.get('familyName'));
+  const code = String(formData.get('code') || '').trim();
+  if (!familyName || familyName.length > 60) return { error: 'Give your family a name up to 60 characters.' };
+  if (code.length < 6 || code.length > 40 || /\s/.test(code)) {
+    return { error: 'Choose a family code of 6 to 40 characters with no spaces.' };
+  }
+  const v = checkNewAccount(formData);
+  if (v.error) return v;
+
+  const fam = await sql`INSERT INTO families (name, code) VALUES (${familyName}, ${code})
+    ON CONFLICT DO NOTHING RETURNING id`;
+  if (fam.length === 0) return { error: 'That family code is already taken. Try a different one.' };
+  const hash = await bcrypt.hash(v.pin, 10);
+  const rows = await sql`INSERT INTO users (name, name_key, pin_hash, family_id, is_family_admin, is_orchestrator)
+    VALUES (${v.name}, ${nameKey(v.name)}, ${hash}, ${fam[0].id}, true, true) RETURNING id`;
+  createSession(rows[0].id);
+  redirect('/me');
+}
+
+const NO_MATCH = 'That name and PIN don’t match. Check the spelling you signed up with.';
+
 export async function login(_prev, formData) {
   await ensureSchema();
   const key = nameKey(formData.get('name'));
   const pin = String(formData.get('pin') || '');
-  const rows = await sql`SELECT id, pin_hash, failed_attempts, locked_until FROM users WHERE name_key = ${key}`;
+  const code = String(formData.get('code') || '').trim();
+  let rows = await sql`SELECT u.id, u.pin_hash, u.failed_attempts, u.locked_until, f.code
+    FROM users u JOIN families f ON f.id = u.family_id WHERE u.name_key = ${key}`;
+  if (rows.length === 0) return { error: NO_MATCH };
+  if (rows.length > 1) {
+    // The same name is used in more than one family: the family code tells them apart.
+    if (!code) return { needCode: true, error: 'More than one family uses that name. Enter your family code too.' };
+    rows = rows.filter((r) => r.code && r.code.toLowerCase() === code.toLowerCase());
+    if (rows.length === 0) return { needCode: true, error: NO_MATCH };
+  }
   const user = rows[0];
-  if (!user) return { error: 'That name and PIN don’t match. Check the spelling you signed up with.' };
 
   if (user.locked_until && new Date(user.locked_until) > new Date()) {
     const mins = Math.ceil((new Date(user.locked_until) - new Date()) / 60000);
-    return { error: `Too many wrong PINs. Try again in ${mins} minute${mins === 1 ? '' : 's'}.` };
+    return { error: `Too many wrong PINs. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`, needCode: !!code };
   }
 
   const ok = await bcrypt.compare(pin, user.pin_hash);
@@ -61,10 +111,10 @@ export async function login(_prev, formData) {
     if (attempts >= MAX_FAILED) {
       await sql`UPDATE users SET failed_attempts = 0,
         locked_until = now() + make_interval(mins => ${LOCK_MINUTES}) WHERE id = ${user.id}`;
-      return { error: `Too many wrong PINs. Try again in ${LOCK_MINUTES} minutes.` };
+      return { error: `Too many wrong PINs. Try again in ${LOCK_MINUTES} minutes.`, needCode: !!code };
     }
     await sql`UPDATE users SET failed_attempts = ${attempts} WHERE id = ${user.id}`;
-    return { error: 'That name and PIN don’t match. Check the spelling you signed up with.' };
+    return { error: NO_MATCH, needCode: !!code };
   }
 
   await sql`UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ${user.id}`;
@@ -72,20 +122,29 @@ export async function login(_prev, formData) {
   redirect('/family');
 }
 
+// Site organizer tools (ADMIN_CODE): find a person by name, using the family code if names repeat.
+async function findForSiteAdmin(formData) {
+  if (!process.env.ADMIN_CODE) return { error: 'Admin tools aren’t set up. Add ADMIN_CODE in Vercel.' };
+  if (!codesMatch(formData.get('admin'), process.env.ADMIN_CODE)) return { error: 'That admin code isn’t right.' };
+  const code = String(formData.get('code') || '').trim();
+  let rows = await sql`SELECT u.id, u.name, f.code FROM users u JOIN families f ON f.id = u.family_id
+    WHERE u.name_key = ${nameKey(formData.get('name'))}`;
+  if (code) rows = rows.filter((r) => r.code && r.code.toLowerCase() === code.toLowerCase());
+  if (rows.length === 0) return { error: 'No one has signed up with that name' + (code ? ' in that family.' : '.') };
+  if (rows.length > 1) return { error: 'More than one family uses that name. Enter the family code too.' };
+  return { user: rows[0] };
+}
+
 export async function resetPin(_prev, formData) {
   await ensureSchema();
-  if (!process.env.ADMIN_CODE) return { error: 'PIN resets aren’t set up. Add ADMIN_CODE in Vercel.' };
-  if (!codesMatch(formData.get('admin'), process.env.ADMIN_CODE)) return { error: 'That admin code isn’t right.' };
+  const found = await findForSiteAdmin(formData);
+  if (found.error) return found;
   const pin = String(formData.get('pin') || '');
   if (!validPin(pin)) return { error: 'The new PIN should be 4 to 8 digits.' };
   if (pin !== String(formData.get('pin2') || '')) return { error: 'The two PINs don’t match.' };
-
-  const hash = await bcrypt.hash(pin, 10);
-  const rows = await sql`
-    UPDATE users SET pin_hash = ${hash}, failed_attempts = 0, locked_until = NULL
-    WHERE name_key = ${nameKey(formData.get('name'))} RETURNING name`;
-  if (rows.length === 0) return { error: 'No one has signed up with that name.' };
-  return { ok: `PIN reset for ${rows[0].name}.` };
+  await sql`UPDATE users SET pin_hash = ${await bcrypt.hash(pin, 10)}, failed_attempts = 0, locked_until = NULL
+    WHERE id = ${found.user.id}`;
+  return { ok: `PIN reset for ${found.user.name}.` };
 }
 
 export async function changePin(_prev, formData) {
@@ -146,7 +205,8 @@ export async function removeItem(formData) {
 // ---------- Claiming gifts for others ----------
 
 // Units still free on an item, optionally ignoring the viewer's own claim (for edits).
-async function claimableItem(itemId, meId, { ignoreMyClaim }) {
+async function claimableItem(itemId, me, { ignoreMyClaim }) {
+  const meId = me.id;
   const rows = await sql`
     SELECT i.id, i.owner_id,
       (i.quantity
@@ -154,8 +214,8 @@ async function claimableItem(itemId, meId, { ignoreMyClaim }) {
                     WHERE c.item_id = i.id AND (${!ignoreMyClaim} OR c.user_id <> ${meId})), 0)
         - (SELECT COUNT(*) FROM group_gifts g WHERE g.item_id = i.id)
         - COALESCE((SELECT SUM(a.quantity) FROM allocations a WHERE a.item_id = i.id), 0))::int AS remaining
-    FROM items i
-    WHERE i.id = ${itemId} AND i.removed_at IS NULL`;
+    FROM items i JOIN users o ON o.id = i.owner_id
+    WHERE i.id = ${itemId} AND i.removed_at IS NULL AND o.family_id = ${me.family_id}`;
   const item = rows[0];
   if (!item || item.owner_id === meId) return null;
   return item;
@@ -170,7 +230,7 @@ export async function setClaim(formData) {
   if (qty === 0) {
     await sql`DELETE FROM claims WHERE item_id = ${itemId} AND user_id = ${me.id}`;
   } else {
-    const item = await claimableItem(itemId, me.id, { ignoreMyClaim: true });
+    const item = await claimableItem(itemId, me, { ignoreMyClaim: true });
     if (!item || item.remaining < 1) return;
     const take = Math.min(qty, item.remaining);
     await sql`INSERT INTO claims (item_id, user_id, quantity) VALUES (${itemId}, ${me.id}, ${take})
@@ -192,7 +252,7 @@ export async function startGroup(formData) {
   const itemId = parseIntIn(formData.get('itemId'), 1, 2147483647);
   const amount = parseMoney(formData.get('amount'));
   if (!itemId || amount === undefined) return;
-  const item = await claimableItem(itemId, me.id, { ignoreMyClaim: false });
+  const item = await claimableItem(itemId, me, { ignoreMyClaim: false });
   if (!item || item.remaining < 1) return;
   await sql`
     WITH g AS (INSERT INTO group_gifts (item_id, organizer_id) VALUES (${itemId}, ${me.id}) RETURNING id)
@@ -208,8 +268,8 @@ export async function joinGroup(formData) {
   await sql`
     INSERT INTO group_members (group_id, user_id, amount)
     SELECT g.id, ${me.id}, ${amount}
-    FROM group_gifts g JOIN items i ON i.id = g.item_id
-    WHERE g.id = ${groupId} AND i.owner_id <> ${me.id} AND i.removed_at IS NULL
+    FROM group_gifts g JOIN items i ON i.id = g.item_id JOIN users o ON o.id = i.owner_id
+    WHERE g.id = ${groupId} AND i.owner_id <> ${me.id} AND i.removed_at IS NULL AND o.family_id = ${me.family_id}
     ON CONFLICT (group_id, user_id) DO UPDATE SET amount = EXCLUDED.amount`;
   refresh();
 }
@@ -236,18 +296,81 @@ export async function toggleGroupPurchased(formData) {
   refresh();
 }
 
-// ---------- Orchestrator role (granted with the admin code) ----------
+// ---------- Roles, granted by the site organizer (admin code) ----------
 
 export async function setOrchestrator(_prev, formData) {
   await ensureSchema();
-  if (!process.env.ADMIN_CODE) return { error: 'Admin tools aren’t set up. Add ADMIN_CODE in Vercel.' };
-  if (!codesMatch(formData.get('admin'), process.env.ADMIN_CODE)) return { error: 'That admin code isn’t right.' };
-  const grant = formData.get('role') !== 'remove';
-  const rows = await sql`UPDATE users SET is_orchestrator = ${grant}
-    WHERE name_key = ${nameKey(formData.get('name'))} RETURNING name`;
-  if (rows.length === 0) return { error: 'No one has signed up with that name.' };
+  const found = await findForSiteAdmin(formData);
+  if (found.error) return found;
+  const role = String(formData.get('role') || '');
+  const { id, name } = found.user;
+  if (role === 'orchestrator') {
+    await sql`UPDATE users SET is_orchestrator = true WHERE id = ${id}`;
+    refresh();
+    return { ok: `${name} is now a gift orchestrator.` };
+  }
+  if (role === 'admin') {
+    await sql`UPDATE users SET is_family_admin = true, is_orchestrator = true WHERE id = ${id}`;
+    refresh();
+    return { ok: `${name} is now a family admin and gift orchestrator.` };
+  }
+  await sql`UPDATE users SET is_orchestrator = false, is_family_admin = false WHERE id = ${id}`;
   refresh();
-  return { ok: grant ? `${rows[0].name} is now a gift orchestrator.` : `${rows[0].name} is no longer a gift orchestrator.` };
+  return { ok: `${name} no longer has any special role.` };
+}
+
+// ---------- Family admin tools (inside the app) ----------
+
+async function memberOfMyFamily(me, rawId) {
+  const id = parseIntIn(rawId, 1, MAXID);
+  if (!id) return null;
+  const rows = await sql`SELECT id, name, is_family_admin FROM users WHERE id = ${id} AND family_id = ${me.family_id}`;
+  return rows[0] || null;
+}
+
+export async function adminSetRole(formData) {
+  const me = await requireFamilyAdmin();
+  const member = await memberOfMyFamily(me, formData.get('userId'));
+  if (!member) return;
+  const role = String(formData.get('role'));
+  const on = formData.get('on') === '1';
+  if (role === 'orchestrator') {
+    await sql`UPDATE users SET is_orchestrator = ${on} WHERE id = ${member.id}`;
+  } else if (role === 'admin') {
+    if (!on) {
+      // A family always keeps at least one admin.
+      const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM users WHERE family_id = ${me.family_id} AND is_family_admin`;
+      if (n <= 1) return;
+    }
+    await sql`UPDATE users SET is_family_admin = ${on} WHERE id = ${member.id}`;
+  }
+  refresh();
+}
+
+export async function adminResetPin(_prev, formData) {
+  const me = await requireFamilyAdmin();
+  const member = await memberOfMyFamily(me, formData.get('userId'));
+  if (!member) return { error: 'Choose someone in your family.' };
+  const pin = String(formData.get('pin') || '');
+  if (!validPin(pin)) return { error: 'The new PIN should be 4 to 8 digits.' };
+  await sql`UPDATE users SET pin_hash = ${await bcrypt.hash(pin, 10)}, failed_attempts = 0, locked_until = NULL
+    WHERE id = ${member.id}`;
+  return { ok: `${member.name}’s new PIN is set. Let them know what it is.`, at: Date.now() };
+}
+
+export async function updateFamily(_prev, formData) {
+  const me = await requireFamilyAdmin();
+  const familyName = cleanName(formData.get('familyName'));
+  const code = String(formData.get('code') || '').trim();
+  if (!familyName || familyName.length > 60) return { error: 'Give your family a name up to 60 characters.' };
+  if (code.length < 4 || code.length > 40 || /\s/.test(code)) {
+    return { error: 'The family code should be 4 to 40 characters with no spaces.' };
+  }
+  const taken = await sql`SELECT 1 FROM families WHERE lower(code) = lower(${code}) AND id <> ${me.family_id}`;
+  if (taken.length) return { error: 'That family code is already taken. Try a different one.' };
+  await sql`UPDATE families SET name = ${familyName}, code = ${code} WHERE id = ${me.family_id}`;
+  refresh();
+  return { ok: 'Family details saved.', at: Date.now() };
 }
 
 // ---------- Claiming for an outside giver ----------
@@ -262,7 +385,7 @@ export async function claimFor(formData) {
   const forWho = String(formData.get('for') || 'me');
   if (!itemId || !qty || amount === undefined) return;
 
-  const item = await claimableItem(itemId, me.id, { ignoreMyClaim: forWho === 'me' });
+  const item = await claimableItem(itemId, me, { ignoreMyClaim: forWho === 'me' });
   if (!item || item.remaining < 1) return;
   const take = Math.min(qty, item.remaining);
 
@@ -273,7 +396,7 @@ export async function claimFor(formData) {
   } else {
     if (!me.is_orchestrator) return;
     const giverId = parseIntIn(forWho, 1, MAXID);
-    const g = giverId && (await sql`SELECT id FROM givers WHERE id = ${giverId} AND user_id IS NULL`)[0];
+    const g = giverId && (await sql`SELECT id FROM givers WHERE id = ${giverId} AND user_id IS NULL AND family_id = ${me.family_id}`)[0];
     if (!g) return;
     await sql`INSERT INTO allocations (giver_id, recipient_id, item_id, quantity, amount, created_by)
       VALUES (${g.id}, ${item.owner_id}, ${itemId}, ${take}, ${amount}, ${me.id})`;
@@ -285,7 +408,7 @@ export async function releaseAllocation(formData) {
   const me = await requireOrchestrator();
   const id = parseIntIn(formData.get('id'), 1, MAXID);
   if (!id) return;
-  await sql`DELETE FROM allocations WHERE id = ${id} AND recipient_id <> ${me.id}`;
+  await sql`DELETE FROM allocations WHERE id = ${id} AND recipient_id <> ${me.id} AND recipient_id IN (SELECT id FROM users WHERE family_id = ${me.family_id})`;
   refresh();
 }
 
@@ -295,9 +418,9 @@ export async function toggleAllocation(formData) {
   const field = formData.get('field');
   if (!id) return;
   if (field === 'reimbursed') {
-    await sql`UPDATE allocations SET reimbursed = NOT reimbursed WHERE id = ${id} AND recipient_id <> ${me.id}`;
+    await sql`UPDATE allocations SET reimbursed = NOT reimbursed WHERE id = ${id} AND recipient_id <> ${me.id} AND recipient_id IN (SELECT id FROM users WHERE family_id = ${me.family_id})`;
   } else {
-    await sql`UPDATE allocations SET purchased = NOT purchased WHERE id = ${id} AND recipient_id <> ${me.id}`;
+    await sql`UPDATE allocations SET purchased = NOT purchased WHERE id = ${id} AND recipient_id <> ${me.id} AND recipient_id IN (SELECT id FROM users WHERE family_id = ${me.family_id})`;
   }
   refresh();
 }
@@ -310,7 +433,7 @@ export async function setLineAmount(formData) {
   const kind = formData.get('kind');
   if (kind === 'alloc') {
     const id = parseIntIn(formData.get('id'), 1, MAXID);
-    if (id) await sql`UPDATE allocations SET amount = ${amount} WHERE id = ${id} AND recipient_id <> ${me.id}`;
+    if (id) await sql`UPDATE allocations SET amount = ${amount} WHERE id = ${id} AND recipient_id <> ${me.id} AND recipient_id IN (SELECT id FROM users WHERE family_id = ${me.family_id})`;
   } else if (kind === 'claim') {
     const itemId = parseIntIn(formData.get('itemId'), 1, MAXID);
     if (itemId) await sql`UPDATE claims SET amount = ${amount} WHERE item_id = ${itemId} AND user_id = ${me.id}`;
@@ -325,26 +448,26 @@ export async function addGiver(_prev, formData) {
   await ensureSelfGiver(me);
   const name = cleanName(formData.get('name'));
   if (!name || name.length > 60) return { error: 'Enter a name up to 60 characters.' };
-  await sql`INSERT INTO givers (name) VALUES (${name})`;
+  await sql`INSERT INTO givers (name, family_id) VALUES (${name}, ${me.family_id})`;
   refresh();
   return { ok: `Added ${name}.`, at: Date.now() };
 }
 
 export async function renameGiver(formData) {
-  await requireOrchestrator();
+  const me = await requireOrchestrator();
   const id = parseIntIn(formData.get('id'), 1, MAXID);
   const name = cleanName(formData.get('name'));
   if (!id || !name || name.length > 60) return;
-  await sql`UPDATE givers SET name = ${name} WHERE id = ${id} AND user_id IS NULL`;
+  await sql`UPDATE givers SET name = ${name} WHERE id = ${id} AND user_id IS NULL AND family_id = ${me.family_id}`;
   refresh();
 }
 
 export async function removeGiver(formData) {
-  await requireOrchestrator();
+  const me = await requireOrchestrator();
   const id = parseIntIn(formData.get('id'), 1, MAXID);
   if (!id) return;
   // Only remove givers with no gifts, so nothing is lost by accident.
-  await sql`DELETE FROM givers g WHERE g.id = ${id} AND g.user_id IS NULL
+  await sql`DELETE FROM givers g WHERE g.id = ${id} AND g.user_id IS NULL AND g.family_id = ${me.family_id}
     AND NOT EXISTS (SELECT 1 FROM allocations a WHERE a.giver_id = g.id)`;
   refresh();
 }
@@ -355,8 +478,10 @@ export async function setBudget(formData) {
   const recipientId = parseIntIn(formData.get('recipientId'), 1, MAXID);
   const amount = parseMoney(formData.get('amount'));
   if (!giverId || !recipientId || amount === undefined || recipientId === me.id) return;
-  const g = (await sql`SELECT user_id FROM givers WHERE id = ${giverId}`)[0];
+  const g = (await sql`SELECT user_id FROM givers WHERE id = ${giverId} AND family_id = ${me.family_id}`)[0];
   if (!g || g.user_id === recipientId) return;
+  const r = await sql`SELECT 1 FROM users WHERE id = ${recipientId} AND family_id = ${me.family_id}`;
+  if (!r.length) return;
   if (amount === null) {
     await sql`DELETE FROM budgets WHERE giver_id = ${giverId} AND recipient_id = ${recipientId}`;
   } else {
@@ -385,8 +510,10 @@ export async function addOffListGift(_prev, formData) {
   if (url === undefined) return { error: 'That link doesn’t look like a web address.' };
   if (amount === undefined) return { error: 'Enter the amount as a number, like 24.99.' };
   if (!quantity) return { error: 'Quantity should be between 1 and 99.' };
-  const g = (await sql`SELECT user_id FROM givers WHERE id = ${giverId}`)[0];
+  const g = (await sql`SELECT user_id FROM givers WHERE id = ${giverId} AND family_id = ${me.family_id}`)[0];
   if (!g) return { error: 'Choose who the gift is from.' };
+  const r = await sql`SELECT 1 FROM users WHERE id = ${recipientId} AND family_id = ${me.family_id}`;
+  if (!r.length) return { error: 'Choose who the gift is for.' };
   if (g.user_id === recipientId) return { error: 'A household budget can’t include gifts to that same person.' };
 
   await sql`INSERT INTO allocations (giver_id, recipient_id, description, url, quantity, amount, purchased, created_by)

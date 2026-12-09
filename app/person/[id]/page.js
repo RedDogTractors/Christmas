@@ -15,12 +15,12 @@ export default async function PersonPage({ params }) {
   // Never show anyone the claim status of their own list.
   if (ownerId === me.id) redirect('/me');
 
-  const owner = (await sql`SELECT id, name FROM users WHERE id = ${ownerId}`)[0];
+  const owner = (await sql`SELECT id, name FROM users WHERE id = ${ownerId} AND family_id = ${me.family_id}`)[0];
   if (!owner) notFound();
   const [items, offList, givers] = await Promise.all([
     getListForGiver(ownerId, me.id),
     getOffListFor(ownerId, me.id),
-    me.is_orchestrator ? getOutsideGivers() : Promise.resolve([]),
+    me.is_orchestrator ? getOutsideGivers(me.family_id) : Promise.resolve([]),
   ]);
 
   return (

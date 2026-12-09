@@ -20,8 +20,9 @@ export default async function Home() {
           <LoginForm />
         </section>
         <p className="aside">
-          First time here? <Link href="/register">Create your account</Link> with the family code.
-          <br />Forgot your PIN? Ask whoever set up the site to reset it.
+          First time here? <Link href="/register">Join your family</Link> with your family code.
+          <br />Forgot your PIN? Ask your family admin to set a new one.
+          <br />New to Wishbook? <Link href="/start">Start a family</Link> or read <Link href="/help">how it works</Link>.
         </p>
       </main>
     </>

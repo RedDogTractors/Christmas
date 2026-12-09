@@ -38,7 +38,7 @@ function Amount({ value }) {
 export default async function PlanPage() {
   const me = await requireOrchestrator();
   await ensureSelfGiver(me);
-  const { givers, recipients } = await getPlan(me.id);
+  const { givers, recipients } = await getPlan(me.id, me.family_id);
   const outside = givers.filter((g) => g.outside);
   const grand = givers.reduce(
     (t, g) => ({
