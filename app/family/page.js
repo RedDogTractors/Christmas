@@ -3,10 +3,15 @@ import { requireUser } from '@/lib/auth';
 import { getFamilyOverview } from '@/lib/queries';
 import Header from '@/components/Header';
 import InstallPrompt from '@/components/InstallPrompt';
+import { getUpcomingForFamily, formatDate, whenText, occasionTitle } from '@/lib/occasions';
 
 export default async function FamilyPage() {
   const me = await requireUser();
-  const people = await getFamilyOverview(me.id, me.family_id);
+  const [people, upcomingAll] = await Promise.all([
+    getFamilyOverview(me.id, me.family_id),
+    getUpcomingForFamily(me.family_id, 60),
+  ]);
+  const upcoming = upcomingAll.slice(0, 6);
 
   return (
     <>
@@ -15,6 +20,23 @@ export default async function FamilyPage() {
         <h1>Hi, {me.name}</h1>
         <p className="lede">Pick someone to see their list. Claimed gifts are hidden from the person they’re for.</p>
         <InstallPrompt />
+
+        {upcoming.length > 0 && (
+          <section className="coming-up" aria-label="Coming up">
+            <h2>Coming up</h2>
+            <ul>
+              {upcoming.map((o) => (
+                <li key={o.id}>
+                  <Link href={o.user_id === me.id ? `/me?o=${o.id}` : `/person/${o.user_id}?o=${o.id}`}>
+                    <span className="cu-title">{o.user_id === me.id ? (o.kind === 'birthday' ? 'Your birthday' : `Your ${o.name}`) : occasionTitle(o, o.person)}</span>
+                    <span className="cu-when">{formatDate(o.next)} · {whenText(o.days)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <p className="cu-more"><Link href="/occasions">All occasions</Link></p>
+          </section>
+        )}
 
         {people.length === 0 ? (
           <div className="empty">

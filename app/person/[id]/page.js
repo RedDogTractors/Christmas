@@ -4,11 +4,14 @@ import { requireUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
 import { getListForGiver, getOffListFor, getOutsideGivers } from '@/lib/queries';
 import { money, num } from '@/lib/format';
-import { setClaim, startGroup, joinGroup, leaveGroup, claimFor, releaseAllocation } from '@/app/actions';
+import { getPersonOccasions, occasionKey, parseOccasionKey, formatDate, whenText, canManageFor } from '@/lib/occasions';
+import { setClaim, startGroup, joinGroup, leaveGroup, claimFor, releaseAllocation, removeItem } from '@/app/actions';
 import Header from '@/components/Header';
 import SubmitButton from '@/components/SubmitButton';
+import ItemForm from '@/components/ItemForm';
+import OccasionTabs from '@/components/OccasionTabs';
 
-export default async function PersonPage({ params }) {
+export default async function PersonPage({ params, searchParams }) {
   const me = await requireUser();
   const ownerId = Number.parseInt(params.id, 10);
   if (!Number.isInteger(ownerId)) notFound();
@@ -17,9 +20,19 @@ export default async function PersonPage({ params }) {
 
   const owner = (await sql`SELECT id, name FROM users WHERE id = ${ownerId} AND family_id = ${me.family_id}`)[0];
   if (!owner) notFound();
+  const occasions = await getPersonOccasions(ownerId, me.family_id);
+  const wanted = parseOccasionKey(searchParams?.o);
+  const current = occasions.find((o) => o.id === wanted) || occasions[0];
+  const key = occasionKey(current);
+  const isXmas = current.kind === 'christmas';
+  const listName = isXmas ? 'Christmas list' : current.kind === 'birthday' ? 'birthday list' : `${current.name} list`;
+  const canAdd = canManageFor(me, ownerId);
+  // Remember that this list was opened, which stops "come see this list" reminders.
+  await sql`INSERT INTO list_views (viewer_id, owner_id, occasion_id) VALUES (${me.id}, ${ownerId}, ${current.id})
+    ON CONFLICT (viewer_id, owner_id, COALESCE(occasion_id, 0)) DO UPDATE SET viewed_at = now()`;
   const [items, offList, givers] = await Promise.all([
-    getListForGiver(ownerId, me.id),
-    getOffListFor(ownerId, me.id),
+    getListForGiver(ownerId, me.id, current.id),
+    isXmas ? getOffListFor(ownerId, me.id) : Promise.resolve([]),
     me.is_orchestrator ? getOutsideGivers(me.family_id) : Promise.resolve([]),
   ]);
 
@@ -28,15 +41,36 @@ export default async function PersonPage({ params }) {
       <Header user={me} current="family" />
       <main className="page">
         <p className="crumb"><Link href="/family">Family</Link></p>
-        <h1>{owner.name}’s list</h1>
+        <h1>{owner.name}’s lists</h1>
         <p className="lede">{owner.name} can’t see any of the claims below.</p>
 
+        <OccasionTabs occasions={occasions} current={key}
+          hrefFor={(k) => (k === 'christmas' ? `/person/${ownerId}` : `/person/${ownerId}?o=${k}`)} />
+
+        <p className="occ-heading">
+          <strong>{owner.name}’s {listName}</strong>
+          <span className="muted"> · {current.past
+            ? `was ${formatDate(new Date(Date.UTC(current.year, current.month - 1, current.day)), true)}`
+            : `${formatDate(current.next)}, ${whenText(current.days)}`}</span>
+        </p>
+
         {items.length === 0 ? (
-          <div className="empty"><p>{owner.name} hasn’t added anything yet. Check back closer to Christmas.</p></div>
+          <div className="empty"><p>Nothing on this list yet. Check back closer to the day.</p></div>
         ) : (
           <ul className="tags">
             {items.map((item) => <GiftTag key={item.id} item={item} meId={me.id} orchestrator={me.is_orchestrator} givers={givers} />)}
           </ul>
+        )}
+
+        {canAdd && !current.past && (
+          <details className="panel add-for">
+            <summary>Add an idea to {owner.name}’s {listName}</summary>
+            <p className="hint">{owner.name} will see ideas you add, but never who claims them.</p>
+            <ItemForm key={key} occasion={key} ownerId={ownerId} prompt="Gift idea" />
+          </details>
+        )}
+        {canAdd && (
+          <p className="aside"><Link href={`/occasions?for=${ownerId}`}>Add or change {owner.name}’s occasions</Link></p>
         )}
 
         {offList.length > 0 && (
@@ -85,6 +119,16 @@ function GiftTag({ item, meId, orchestrator, givers }) {
           {!covered && item.quantity > 1 && <span className="open">{item.remaining} still needed</span>}
         </p>
         {item.notes && <p className="tag-notes">{item.notes}</p>}
+        {item.created_by === meId && (
+          <details className="tag-edit">
+            <summary>Edit the idea you added</summary>
+            <ItemForm item={item} />
+            <form action={removeItem} className="remove-form">
+              <input type="hidden" name="id" value={item.id} />
+              <SubmitButton className="btn ghost danger" pendingText="Removing…">Remove this idea</SubmitButton>
+            </form>
+          </details>
+        )}
 
         {(item.claims.length > 0 || item.groups.length > 0 || item.allocs.length > 0) && (
           <ul className="who">

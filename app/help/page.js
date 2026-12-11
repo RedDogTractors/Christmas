@@ -29,6 +29,7 @@ export default async function HelpPage() {
         <nav className="toc" aria-label="On this page">
           <a href="#basics">The basics</a>
           <a href="#giving">Claiming gifts</a>
+          <a href="#occasions">Occasions and reminders</a>
           <a href="#orchestrator">Gift orchestrators</a>
           <a href="#admin">Family admins</a>
           <a href="#install">Home screen</a>
@@ -98,6 +99,58 @@ export default async function HelpPage() {
             <p>
               Everything you’ve committed to, grouped by person, with a running total. Tap <strong>Mark bought</strong>{' '}
               as you go. Orchestrators also see gifts they arranged for grandparents or other outside givers here.
+            </p>
+          </Q>
+        </section>
+
+        <section id="occasions" className="faq-group">
+          <h2>Occasions and reminders</h2>
+          <Q q="Can I have lists for birthdays and other occasions?" open>
+            <p>
+              Yes. Everyone has a Christmas list, and you can add your <strong>birthday</strong> and any
+              <strong> special occasions</strong>, such as a graduation, summer camp or a housewarming. Each occasion has
+              its own list, and claims on one list don’t affect another.
+            </p>
+            <p>
+              On <strong>My list</strong>, scroll to <strong>Your occasions</strong> and tap <strong>Add your birthday or an
+              occasion</strong>. Choose <strong>One time</strong> (with a year) or <strong>Every year</strong>. Then use the
+              chips at the top of My list to switch between your lists.
+            </p>
+          </Q>
+          <Q q="Can parents set up occasions and lists for children?">
+            <p>
+              Yes. Family admins and gift orchestrators can add occasions for anyone in the family on the
+              <strong> Occasions</strong> tab. They can also add gift ideas to someone’s list: open that person’s list from
+              Family and use <strong>Add an idea</strong>. The person sees ideas added for them, but never who claims them.
+            </p>
+          </Q>
+          <Q q="How do email reminders work?">
+            <p>
+              Add your email address under <strong>My list → Email reminders</strong>. Then Wishbook sends:
+            </p>
+            <ul>
+              <li><strong>A reminder to you</strong> before your own occasions (starting 60 days before, by default) to add ideas
+                to that list. It repeats once a week until you add an idea, then stops.</li>
+              <li><strong>A heads-up to everyone else</strong> before someone’s occasion (starting 30 days before, by default),
+                with a link to their list. It repeats every 10 days until you open that list, then stops.</li>
+              <li><strong>Christmas reminders</strong> to everyone, on the same rules, starting 60 and 30 days before.</li>
+            </ul>
+            <p>
+              You get at most one email a day, combining anything that’s due. Reminders for an occasion go to that
+              person, so a child with an email address gets their own reminder to add ideas. Every email has a link to stop
+              reminders, and you can turn them back on anytime.
+            </p>
+          </Q>
+          <Q q="Can I change when reminders are sent?">
+            <p>
+              Yes. When adding or editing an occasion, open <strong>Reminder timing</strong> and change the number of days.
+              Use 0 to skip a reminder. Family admins can turn Christmas reminders off on the Manage tab.
+            </p>
+          </Q>
+          <Q q="What happens after an occasion?">
+            <p>
+              A one-time occasion moves to <strong>Past</strong>, and its list stays there for reference. For yearly
+              occasions like birthdays, remove ideas you received so they don’t show as claimed next year.
             </p>
           </Q>
         </section>
@@ -237,11 +290,13 @@ export default async function HelpPage() {
           <h2>Privacy and links</h2>
           <Q q="What do you do with my information?" open>
             <p>
-              What you enter (names, wish lists, claims, budgets) is used only to run Wishbook for your family. We
-              don’t sell it, share it, or use it for advertising or any other purpose. It’s stored with the site’s
-              hosting providers so the app can work.
+              What you enter (names, wish lists, claims, budgets, occasion dates and email addresses) is used only to
+              run Wishbook for your family. We don’t sell it, share it, or use it for advertising or any other purpose.
+              It’s stored with the site’s hosting providers so the app can work, and reminder emails are sent through an
+              email delivery service.
             </p>
-            <p>PINs are stored scrambled (hashed), so no one, including the site owner, can read them.</p>
+            <p>PINs are stored scrambled (hashed), so no one, including the site owner, can read them. Your email address is
+              visible only to you, and birthdays are saved without a birth year.</p>
           </Q>
           <Q q="Do links earn money?" open>
             <p>

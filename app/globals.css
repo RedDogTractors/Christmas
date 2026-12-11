@@ -352,3 +352,48 @@ select {
 .members li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; padding: .7rem 0; border-bottom: 1px solid var(--line); }
 .members form { margin: 0; }
 .check[disabled] { opacity: .55; cursor: not-allowed; }
+
+/* ---------- Occasions ---------- */
+.occ-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0 0 1.5rem; }
+.occ-chip {
+  display: inline-flex; flex-direction: column; text-decoration: none; color: var(--ink);
+  border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: .45rem .85rem; min-height: 44px;
+}
+.occ-chip:hover { border-color: var(--evergreen); }
+.occ-chip.on { background: var(--evergreen); border-color: var(--evergreen); color: var(--on-evergreen); }
+.occ-chip.past { opacity: .7; }
+.occ-name { font-weight: 600; font-size: .95rem; }
+.occ-date { font-size: .8rem; opacity: .8; }
+.occ-past-label { color: var(--muted); font-size: .8rem; font-weight: 600; margin-left: .35rem; }
+.occ-heading { margin: -0.5rem 0 1rem; font-size: 1.05rem; }
+.occ-when { margin: -.5rem 0 1rem; }
+
+.coming-up { margin: 0 0 2rem; }
+.coming-up h2 { font-size: 1.1rem; margin-bottom: .6rem; }
+.coming-up ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: .6rem; }
+.coming-up a {
+  display: block; text-decoration: none; color: var(--ink); background: var(--card);
+  border: 1px solid var(--line); border-left: 4px solid var(--cranberry); border-radius: 10px; padding: .7rem .9rem;
+}
+.coming-up a:hover { border-color: var(--cranberry); }
+.cu-title { display: block; font-weight: 600; }
+.cu-when { display: block; color: var(--muted); font-size: .88rem; }
+.cu-more { margin: .6rem 0 0; font-size: .9rem; }
+
+.section-title { margin: 2rem 0 .75rem; }
+.occ-list { list-style: none; margin: 0 0 1.25rem; padding: 0; border-top: 1px solid var(--line); }
+.occ-list > li { padding: .75rem 0; border-bottom: 1px solid var(--line); }
+.occ-row { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+.small-link { font-size: .9rem; font-weight: 600; white-space: nowrap; }
+.occ-list .tag-edit { margin-top: .4rem; }
+.add-occ summary, .add-for summary, .reminder-days summary, .reminder-preview summary {
+  cursor: pointer; color: var(--evergreen); font-weight: 600; min-height: 32px;
+}
+.add-occ[open] summary, .add-for[open] summary { margin-bottom: .9rem; }
+.add-for { margin-top: 1rem; }
+.reminder-days[open] summary { margin-bottom: .6rem; }
+.reminder-preview { margin-top: 1rem; }
+.item-form.nested { margin: 0; }
+.days-input { display: flex; align-items: center; gap: .5rem; font-weight: 400; color: var(--muted); }
+.days-input input { width: 5.5rem; margin-top: .35rem; }
+.inline-radios { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; }

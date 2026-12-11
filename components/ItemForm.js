@@ -5,7 +5,7 @@ import { useFormState } from 'react-dom';
 import { saveItem } from '@/app/actions';
 import SubmitButton from './SubmitButton';
 
-export default function ItemForm({ item }) {
+export default function ItemForm({ item, occasion, ownerId, prompt = 'What would you like?' }) {
   const [state, action] = useFormState(saveItem, null);
   const formRef = useRef(null);
   const editing = Boolean(item);
@@ -17,8 +17,10 @@ export default function ItemForm({ item }) {
   return (
     <form ref={formRef} action={action} className="item-form">
       {editing && <input type="hidden" name="id" value={item.id} />}
+      {!editing && occasion && <input type="hidden" name="occasion" value={occasion} />}
+      {!editing && ownerId && <input type="hidden" name="ownerId" value={ownerId} />}
       <label className="span-2">
-        What would you like?
+        {prompt}
         <input name="name" maxLength={120} required defaultValue={item?.name || ''} />
       </label>
       <label className="span-2">
@@ -39,7 +41,7 @@ export default function ItemForm({ item }) {
       </label>
       <div className="span-2 form-foot">
         <SubmitButton pendingText={editing ? 'Saving…' : 'Adding…'}>
-          {editing ? 'Save changes' : 'Add to my list'}
+          {editing ? 'Save changes' : 'Add to the list'}
         </SubmitButton>
         {state?.error && <p className="msg error" role="alert">{state.error}</p>}
         {state?.ok && <p className="msg ok" role="status">{state.ok}</p>}

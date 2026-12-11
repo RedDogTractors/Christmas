@@ -6,6 +6,9 @@ import { toggleClaimPurchased, toggleGroupPurchased, toggleAllocation } from '@/
 import Header from '@/components/Header';
 import SubmitButton from '@/components/SubmitButton';
 
+const occ = (x) => (x.occasion_kind === 'birthday' ? 'Birthday' : x.occasion_kind ? x.occasion_name : null);
+const OccChip = ({ x }) => (occ(x) ? <span className="tagchip">{occ(x)}</span> : null);
+
 export default async function ShoppingPage() {
   const me = await requireUser();
   const [{ claims, groups }, arranged] = await Promise.all([
@@ -54,7 +57,7 @@ export default async function ShoppingPage() {
                     <li key={`c${c.item_id}`} className={c.purchased ? 'done' : ''}>
                       <div>
                         <span className="item-name">
-                          {c.url ? <a href={c.url} target="_blank" rel="noopener noreferrer">{c.name}</a> : c.name}
+                          {c.url ? <a href={c.url} target="_blank" rel="noopener noreferrer">{c.name}</a> : c.name}<OccChip x={c} />
                         </span>
                         <span className="item-meta">
                           {lineAmount(c.amount, c.price, c.quantity) !== null ? `${c.quantity > 1 ? `${c.quantity} for ` : ''}${money(lineAmount(c.amount, c.price, c.quantity))}` : c.quantity > 1 ? `${c.quantity} of them` : ''}
@@ -73,7 +76,7 @@ export default async function ShoppingPage() {
                     <li key={`g${g.group_id}`} className={g.purchased ? 'done' : ''}>
                       <div>
                         <span className="item-name">
-                          {g.url ? <a href={g.url} target="_blank" rel="noopener noreferrer">{g.name}</a> : g.name}
+                          {g.url ? <a href={g.url} target="_blank" rel="noopener noreferrer">{g.name}</a> : g.name}<OccChip x={g} />
                         </span>
                         <span className="item-meta">
                           Group gift with {g.member_count - 1} other{g.member_count === 2 ? '' : 's'}
@@ -101,7 +104,7 @@ export default async function ShoppingPage() {
                       <li key={`a${a.id}`} className={a.purchased ? 'done' : ''}>
                         <div>
                           <span className="item-name">
-                            {a.url ? <a href={a.url} target="_blank" rel="noopener noreferrer">{a.name}</a> : a.name}
+                            {a.url ? <a href={a.url} target="_blank" rel="noopener noreferrer">{a.name}</a> : a.name}<OccChip x={a} />
                           </span>
                           <span className="item-meta">
                             From {a.giver_user_id === me.id ? 'your household (off the list)' : a.giver_name}

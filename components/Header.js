@@ -6,6 +6,7 @@ export default function Header({ user, current }) {
     ['/family', 'Family', 'family'],
     ['/me', 'My list', 'me'],
     ['/shopping', 'My shopping', 'shopping'],
+    ['/occasions', 'Occasions', 'occasions'],
   ];
   if (user?.is_orchestrator) links.push(['/plan', 'Budgets', 'plan']);
   if (user?.is_family_admin) links.push(['/manage', 'Manage', 'manage']);

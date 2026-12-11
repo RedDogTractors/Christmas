@@ -53,6 +53,30 @@ families use the same name, sign-in asks for the family code.
   (or, if there were none, the first person who signed up).
 - **Site organizer tools** at `/reset` (admin code) can reset any PIN or change any role.
 
+## Occasions and email reminders
+
+Everyone has a Christmas list plus a list for each of their occasions (birthday, graduation, camp...).
+Admins and orchestrators can add occasions and gift ideas for others. Once a day (8 AM Central),
+Vercel runs `/api/cron/reminders`, which emails:
+
+- the person, starting before their own occasion (default 60 days), to add ideas; repeats weekly
+  until they add an idea to that list;
+- everyone else, starting before someone's occasion (default 30 days), with a link to the list;
+  repeats every 10 days until they open that list;
+- everyone, before Christmas (60 and 30 days), on the same rules, unless a family admin turns it off.
+
+Each person gets at most one email a day, combining whatever is due.
+
+To turn on email, add these environment variables in Vercel, then redeploy:
+
+- `RESEND_API_KEY`: from resend.com (free plan: 3,000 emails a month, 100 a day)
+- `EMAIL_FROM`: e.g. `Wishbook <reminders@christmastreegifts.com>` (the domain must be verified in Resend)
+- `SITE_URL`: e.g. `https://www.christmastreegifts.com` (used for links in emails)
+- `CRON_SECRET` (recommended): any long random string; Vercel uses it so only Vercel can trigger reminders
+- `SITE_TIMEZONE` (optional): defaults to `America/Chicago`
+
+Family admins can send a test email and preview who would get a reminder today on the Manage tab.
+
 ## Home screen and help
 
 People can add Wishbook to their home screen (Help tab explains how). The **Help** tab is an FAQ

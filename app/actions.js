@@ -5,7 +5,10 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { sql, ensureSchema } from '@/lib/db';
 import { createSession, destroySession } from '@/lib/session';
+import crypto from 'crypto';
 import { requireUser, requireOrchestrator, requireFamilyAdmin, ensureSelfGiver } from '@/lib/auth';
+import { canManageFor, parseOccasionKey } from '@/lib/occasions';
+import { sendTest } from '@/lib/email';
 import {
   cleanName, nameKey, validPin, codesMatch, parseMoney, parseUrl, parseIntIn,
 } from '@/lib/validate';
@@ -167,6 +170,22 @@ export async function logout() {
 
 // ---------- Your own list ----------
 
+// Whose list an item goes on, and which occasion, checked against the signed-in person.
+async function resolveListTarget(me, formData) {
+  const ownerId = parseIntIn(formData.get('ownerId'), 1, 2147483647) || me.id;
+  if (ownerId !== me.id) {
+    if (!canManageFor(me, ownerId)) return { error: 'You can only add to your own list.' };
+    const r = await sql`SELECT 1 FROM users WHERE id = ${ownerId} AND family_id = ${me.family_id}`;
+    if (!r.length) return { error: 'Choose someone in your family.' };
+  }
+  const occasionId = parseOccasionKey(formData.get('occasion'));
+  if (occasionId) {
+    const o = await sql`SELECT 1 FROM occasions WHERE id = ${occasionId} AND user_id = ${ownerId}`;
+    if (!o.length) return { error: 'That occasion isn’t on this person’s calendar.' };
+  }
+  return { ownerId, occasionId };
+}
+
 export async function saveItem(_prev, formData) {
   const me = await requireUser();
   const id = parseIntIn(formData.get('id'), 1, 2147483647);
@@ -183,14 +202,17 @@ export async function saveItem(_prev, formData) {
   if (!quantity) return { error: 'Quantity should be between 1 and 99.' };
 
   if (id) {
+    // The list's owner can edit any idea; whoever added an idea for someone else can edit that one.
     await sql`UPDATE items SET name = ${name}, url = ${url}, price = ${price}, notes = ${notes}, quantity = ${quantity}
-      WHERE id = ${id} AND owner_id = ${me.id} AND removed_at IS NULL`;
+      WHERE id = ${id} AND removed_at IS NULL AND (owner_id = ${me.id} OR created_by = ${me.id})`;
   } else {
-    await sql`INSERT INTO items (owner_id, name, url, price, notes, quantity)
-      VALUES (${me.id}, ${name}, ${url}, ${price}, ${notes}, ${quantity})`;
+    const t = await resolveListTarget(me, formData);
+    if (t.error) return t;
+    await sql`INSERT INTO items (owner_id, name, url, price, notes, quantity, occasion_id, created_by)
+      VALUES (${t.ownerId}, ${name}, ${url}, ${price}, ${notes}, ${quantity}, ${t.occasionId}, ${me.id})`;
   }
   refresh();
-  return { ok: id ? 'Saved.' : 'Added to your list.', at: Date.now() };
+  return { ok: id ? 'Saved.' : 'Added to the list.', at: Date.now() };
 }
 
 // Soft delete: anyone who already claimed it still sees it on their shopping list, flagged.
@@ -198,8 +220,105 @@ export async function removeItem(formData) {
   const me = await requireUser();
   const id = parseIntIn(formData.get('id'), 1, 2147483647);
   if (!id) return;
-  await sql`UPDATE items SET removed_at = now() WHERE id = ${id} AND owner_id = ${me.id}`;
+  await sql`UPDATE items SET removed_at = now() WHERE id = ${id} AND (owner_id = ${me.id} OR created_by = ${me.id})`;
   refresh();
+}
+
+// ---------- Occasions ----------
+
+export async function saveOccasion(_prev, formData) {
+  const me = await requireUser();
+  const id = parseIntIn(formData.get('id'), 1, 2147483647);
+  const userId = parseIntIn(formData.get('userId'), 1, 2147483647) || me.id;
+  if (!canManageFor(me, userId)) return { error: 'You can only add occasions for yourself.' };
+  const person = (await sql`SELECT name FROM users WHERE id = ${userId} AND family_id = ${me.family_id}`)[0];
+  if (!person) return { error: 'Choose someone in your family.' };
+
+  const kind = formData.get('kind') === 'birthday' ? 'birthday' : 'custom';
+  const name = kind === 'birthday' ? 'Birthday' : cleanName(formData.get('name'));
+  const month = parseIntIn(formData.get('month'), 1, 12);
+  const day = parseIntIn(formData.get('day'), 1, 31);
+  const recurring = kind === 'birthday' || formData.get('recurring') === 'yearly';
+  const year = recurring ? null : parseIntIn(formData.get('year'), 2000, 2100);
+  const selfDays = parseIntIn(formData.get('selfDays') || '60', 0, 365);
+  const familyDays = parseIntIn(formData.get('familyDays') || '30', 0, 365);
+
+  if (!name || name.length > 60) return { error: 'Name the occasion (up to 60 characters).' };
+  if (!month || !day) return { error: 'Choose the month and day.' };
+  if (!recurring && !year) return { error: 'Enter the year for a one-time occasion.' };
+  if (selfDays === null || familyDays === null) return { error: 'Reminder days should be between 0 and 365.' };
+
+  if (id) {
+    const rows = await sql`UPDATE occasions SET name = ${name}, month = ${month}, day = ${day}, year = ${year},
+        recurring = ${recurring}, remind_self_days = ${selfDays}, notify_family_days = ${familyDays}
+      WHERE id = ${id} AND family_id = ${me.family_id}
+        AND (user_id = ${me.id} OR ${me.is_family_admin || me.is_orchestrator})
+      RETURNING id`;
+    if (!rows.length) return { error: 'That occasion couldn’t be changed.' };
+  } else {
+    const rows = await sql`INSERT INTO occasions (family_id, user_id, kind, name, month, day, year, recurring,
+        remind_self_days, notify_family_days, created_by)
+      VALUES (${me.family_id}, ${userId}, ${kind}, ${name}, ${month}, ${day}, ${year}, ${recurring},
+        ${selfDays}, ${familyDays}, ${me.id})
+      ON CONFLICT DO NOTHING RETURNING id`;
+    if (!rows.length) return { error: `${person.name} already has a birthday saved. Edit it instead.` };
+  }
+  refresh();
+  return { ok: id ? 'Occasion saved.' : 'Occasion added.', at: Date.now() };
+}
+
+export async function deleteOccasion(formData) {
+  const me = await requireUser();
+  const id = parseIntIn(formData.get('id'), 1, 2147483647);
+  if (!id) return;
+  // Only when its list is empty, so no ideas or claims are lost.
+  await sql`DELETE FROM occasions o WHERE o.id = ${id} AND o.family_id = ${me.family_id}
+    AND (o.user_id = ${me.id} OR ${me.is_family_admin || me.is_orchestrator})
+    AND NOT EXISTS (SELECT 1 FROM items i WHERE i.occasion_id = o.id AND (i.removed_at IS NULL
+      OR EXISTS (SELECT 1 FROM claims c WHERE c.item_id = i.id)
+      OR EXISTS (SELECT 1 FROM group_gifts g WHERE g.item_id = i.id)
+      OR EXISTS (SELECT 1 FROM allocations a WHERE a.item_id = i.id)))`;
+  refresh();
+}
+
+// ---------- Email reminders ----------
+
+export async function saveEmailSettings(_prev, formData) {
+  const me = await requireUser();
+  const raw = String(formData.get('email') || '').trim().toLowerCase();
+  const on = formData.get('reminders') === 'on';
+  if (raw && (raw.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw))) {
+    return { error: 'That doesn’t look like an email address.' };
+  }
+  const token = crypto.randomBytes(18).toString('base64url');
+  await sql`UPDATE users SET email = ${raw || null}, email_reminders = ${on},
+      email_token = COALESCE(email_token, ${token})
+    WHERE id = ${me.id}`;
+  refresh();
+  return { ok: raw ? (on ? 'Saved. You’ll get reminders by email.' : 'Saved. Reminders are off.') : 'Email removed.', at: Date.now() };
+}
+
+export async function unsubscribe(_prev, formData) {
+  await ensureSchema();
+  const token = String(formData.get('t') || '');
+  if (token.length < 10) return { error: 'This unsubscribe link isn’t valid.' };
+  const rows = await sql`UPDATE users SET email_reminders = false WHERE email_token = ${token} RETURNING name`;
+  if (!rows.length) return { error: 'This unsubscribe link isn’t valid.' };
+  return { ok: `Done, ${rows[0].name}. You won’t get any more Wishbook reminder emails.` };
+}
+
+export async function setChristmasReminders(formData) {
+  const me = await requireFamilyAdmin();
+  await sql`UPDATE families SET christmas_reminders = ${formData.get('on') === '1'} WHERE id = ${me.family_id}`;
+  refresh();
+}
+
+export async function sendTestEmail(_prev) {
+  const me = await requireFamilyAdmin();
+  const row = (await sql`SELECT email FROM users WHERE id = ${me.id}`)[0];
+  if (!row?.email) return { error: 'Add your email address under My list first.' };
+  const result = await sendTest(row.email, me.name);
+  return result.ok ? { ok: `Test email sent to ${row.email}.`, at: Date.now() } : { error: result.error };
 }
 
 // ---------- Claiming gifts for others ----------
